@@ -1,5 +1,13 @@
 # KubeLM — Data Engineering Agent Instructions
 
+## Persistent project decisions
+Read `SKILL.md` before working. It records the user's repository-wide folder,
+naming, output-location, and execution rules for future chats and tasks.
+Consider whether each prompt changes a durable decision, and update only the
+affected guidance when necessary; do not rewrite instructions after every
+message. Keep task-specific file descriptions and commands in the relevant
+README. `PROGRESS.md` remains a dated historical handoff.
+
 ## Mission
 Build a reproducible, inspectable data-engineering pipeline for **KubeLM**, a small language model intended for Kubernetes troubleshooting. This repository covers **dataset inventory, extraction, cleaning, deduplication, splitting, normalization, validation, and eventual tokenization/publishing**. Model architecture, GPU training, SFT training loops, RL algorithms, and HTTP serving belong to separate project workstreams.
 
@@ -36,10 +44,20 @@ Source repositories:
 - RCAEval: `https://huggingface.co/datasets/phamquiluan/RCAEval`
 - ITBench-Lite: `https://huggingface.co/datasets/ibm-research/ITBench-Lite` (selected SRE files)
 
-**Source inspection status:** You have *not* yet inspected the actual files through this agent workspace. A previous Cloud Shell check confirmed that `cloudopsbench.tar.gz` can be listed with `tar -tzf`, contains 754 incident `metadata.json` entries matching a particular path pattern, and contains `index.jsonl`. Treat all other schemas, record counts, archive completeness, and contents as unverified until inspected. Do not invent fields or assume example schemas match reality.
+**Source inspection status:** Read-only inspection and small JSONL samples have
+been completed for the two pretraining blobs. The Parquet contains a `text`
+column and 726,000 rows. The website ZIP contains 1,729 English documentation
+Markdown files, plus other website files. This is not a full quality/integrity
+audit. See `data_engineering\README.md` and the manifests under
+`data_engineering\results` for actual sample scope and exclusions.
+A previous Cloud Shell check confirmed that `cloudopsbench.tar.gz` can be listed
+with `tar -tzf`, contains 754 incident `metadata.json` entries matching a
+particular path pattern, and contains `index.jsonl`. Other dataset schemas,
+archive completeness, and contents remain unverified. Do not infer full
+conversion or current authentication from historical inspection.
 
 ## First task: inventory and read-only inspection
-1. Inspect local workspace; don't assume Azure access is configured. Before running commands against Azure, check identity/subscription and permissions. Prefer `az login` / Microsoft Entra RBAC (`--auth-mode login`) where the user has appropriate Storage Blob Data Reader/Contributor roles. Never print account keys, SAS tokens, connection strings, or secrets.
+1. Inspect local workspace; don't assume Azure access is configured. Before running commands against Azure, check identity/subscription and permissions. Use existing Azure CLI / Microsoft Entra RBAC (`--auth-mode login`) where the user has appropriate blob permissions. Do not log in, change the selected subscription, or grant roles automatically. Never print account keys, SAS tokens, connection strings, or secrets.
 2. Implement an inventory command that lists blobs/sizes, identifies source format, optionally checks content signatures and archive members, and writes a **local** report. Avoid downloading multi-GB datasets until needed.
 3. For each dataset, inspect a small sample and report its **real** schema, content quality risks, approximate usable record count, and license/provenance. Read-only inspection first; do not overwrite or delete raw blobs.
 4. In particular, verify the Cloud-OpsBench archive against its index (presence of 754 metadata files alone is not proof every evidence artifact is usable). Verify RCAEval and selected ITBench archives separately.
@@ -80,8 +98,17 @@ Source repositories:
 
 ## Deliverable order
 1. `inventory.py` + sample-based schema report for each source, tests and usage instructions (read-only).
-2. `pretraining_processor.py` to produce clean FineWeb-Edu + Kubernetes JSONL, deterministic splits and manifest.
-3. `sft_processor.py`, `evaluation_processor.py` after inspecting actual schemas; document incident-level leakage prevention.
+2. `create_pretraining_jsonl_samples.py` produces small FineWeb-Edu and Kubernetes JSONL samples with manifests. Review these before implementing/running full-corpus conversion; sample splits are provisional.
+   `convert_pretraining_sources_to_jsonl.py` now implements full conversion
+   with disk-backed exact deduplication and opt-in Azure publication. Both
+   full Azure sources were converted in run `full-pretraining-20261213-0225`,
+   and the verified staged outputs were published after the user resolved an
+   initial HTTP 403 permission failure. All four processed JSONL blobs and
+   the completion manifest were verified in Azure; raw sources were unchanged.
+   Publication does not establish final corpus quality: only 742 of 1,729
+   Kubernetes documents were retained, and sample review found cleaning needs.
+   Full-run settings remain provisional; see `data_engineering\README.md`.
+3. Implement separately named SFT and evaluation conversion commands after inspecting actual schemas; document incident-level leakage prevention. These commands do not exist yet.
 4. Upload reviewed `processed-*.jsonl` files to the appropriate root container.
 5. Tokenization and binary publication **after** tokenizer decision.
 
