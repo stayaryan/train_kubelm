@@ -20,8 +20,9 @@ changes.
 
 ## Folder structure and output locations
 
-- Work in `C:\train_kubelm\kube_lm`. Data preparation code is under
-  `data_engineering`.
+- Work in `C:\train_kubelm\kube_lm`. Keep byte-pair encoding code in
+  `byte_pair_encoding`, alongside `data_engineering`, not inside it.
+  Existing data preparation code stays in `data_engineering`.
 - Divide code by responsibility: source access, source-specific reading,
   text conversion, record preparation, command entry point, and tests.
   Do not put unrelated readers and all workflow logic into one large script.
