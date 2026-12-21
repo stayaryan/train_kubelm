@@ -223,6 +223,11 @@ representative quality estimate, or automatic Azure inventory across containers.
 The inventory command is read-only; it does not upload, convert full datasets,
 or tokenize. The separate full-conversion command is documented below.
 
+## Read JSONL text for future tokenization
+
+The separate [byte-pair encoding workstream](../byte_pair_encoding/README.md)
+reuses `sources.py` for read-only access to these JSONL outputs.
+
 ## Generate a small JSONL sample first
 
 Use the existing Python installation; no virtual environment is required:
