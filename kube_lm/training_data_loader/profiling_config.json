@@ -1,0 +1,8 @@
+{
+  "length_bucket_upper_bounds": [
+    128, 256, 512, 1024, 2048, 4096, 8192, 10240, 16384, 32768, 65536, 131072
+  ],
+  "benchmark_batches": 64,
+  "max_runtime_seconds": 2400,
+  "progress_every_documents": 25000
+}
