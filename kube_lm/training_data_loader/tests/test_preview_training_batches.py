@@ -25,6 +25,7 @@ class BatchPreviewTests(unittest.TestCase):
                 code = main([
                     "--local", str(path), "--split", "train",
                     "--context-length", "3", "--batch-size", "2", "--batches", "1",
+                    "--sequence-mode", "document",
                 ])
             self.assertEqual(code, 0)
             self.assertIn("inputs=(2, 3), targets=(2, 3)", output.getvalue())

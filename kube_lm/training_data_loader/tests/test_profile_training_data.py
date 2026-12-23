@@ -30,7 +30,9 @@ class CorpusProfilingTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "tokens.jsonl"
         self.path.write_bytes(b"[0,1,2,3,4]\n[8,9]\n[10]\n")
-        self.config = replace(read_loader_config(), context_length=3, batch_size=2)
+        self.config = replace(
+            read_loader_config(), context_length=3, batch_size=2, sequence_mode="document",
+        )
         self.profiling = replace(
             read_profiling_config(), length_bucket_upper_bounds=(1, 2, 4),
             benchmark_batches=4, progress_every_documents=2,

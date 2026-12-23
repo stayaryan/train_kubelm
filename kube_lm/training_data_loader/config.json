@@ -2,6 +2,8 @@
   "context_length": 10240,
   "batch_size": 8,
   "encoding_name": "o200k_base",
+  "sequence_mode": "packed",
+  "eos_token": "<|endoftext|>",
   "pad_token_id": 0,
   "ignore_index": -100,
   "max_line_bytes": 4194304,

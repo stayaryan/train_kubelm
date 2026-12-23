@@ -46,34 +46,53 @@ Current configuration uses context length **10,240** and batch size **8**.
 Both returned tensors have shape `[actual_batch_size, context_length]`.
 The final batch may be smaller.
 
-For context length 3, a document `[10, 20, 30, 40, 50]` produces:
+The default `sequence_mode` is **`packed`**. The loader appends the configured
+existing `eos_token` after every document and packs those IDs into a virtual
+stream. It carries the packing buffer across source files within the same
+split. Azure JSONL files are not changed and text is not re-tokenized.
+
+For context length 3 and documents `[10, 20]`, `[30, 40]`, let `E` denote the
+encoding's existing EOS token ID:
 
 ```text
-inputs:  [10, 20, 30]     targets: [20, 30, 40]
-inputs:  [40,  0,  0]     targets: [50, -100, -100]
+stream:  [10, 20, E, 30, 40, E]
+inputs:  [10, 20, E]      targets: [20, E, 30]
+inputs:  [30, 40, 0]     targets: [40, E, -100]
 ```
 
 The loader slices targets one token ahead; it never wraps tokens around.
-Every within-document adjacent pair appears once. Documents are never joined.
-Short documents and tails are right-padded using `pad_token_id`; padded targets
-use `ignore_index`. Configure the loss with that same ignore index and **do not
-shift labels a second time**. The model must use causal attention: future
-tokens, including right padding, must not influence earlier predictions.
-Padding is batching machinery, not a new special token or a prediction target.
+Every adjacent pair in the EOS-separated stream appears once. Consecutive
+windows retain the one-token overlap needed to preserve the transition at
+their edge. Only the **final window of each split** can require right padding;
+its padded targets use `ignore_index`. Configure the loss with the same ignore
+index and **do not shift labels a second time**. The model must use causal
+attention: future tokens, including right padding, must not influence earlier
+predictions.
 
-A one-token document has no next-token pair and emits an explicit warning.
+EOS is resolved through the selected encoding, not assigned an arbitrary ID.
+It is a delimiter, **not an attention barrier**: standard causal attention may
+use earlier documents in a packed window. No segment-isolation mask is produced.
+Training and validation always have separate streams, buffers and EOS tails.
+Do not pass validation sources into the training loader.
+
+Set `sequence_mode` to **`document`** to reproduce the original per-document
+padding policy without adding EOS. The preview command also accepts
+`--sequence-mode document` or `--sequence-mode packed`.
+
+A one-token document is usable in packed mode because its target is EOS.
+In document mode, it has no pair and emits an explicit warning.
 Empty or malformed arrays, booleans, floats, negative IDs and IDs absent from
 the vocabulary fail rather than being silently skipped.
 
-These are initial implementation defaults, not finalized corpus/training
-policies: sequential source/document order, no shuffle, no added EOS, no
-cross-document packing and no dropped tail windows. An epoch rereads sources
-from their beginning. Training-checkpoint/data-cursor resume and distributed
+Source/document order remains sequential, without shuffle or dropped tail
+windows. An epoch rereads sources from their beginning and creates a fresh
+packing buffer. Training-checkpoint/data-cursor resume and distributed
 or multiworker sharding are not implemented. Workers/distributed training are
 rejected rather than silently duplicating the dataset.
 
 `max_line_bytes` bounds a document's serialized JSON size. Memory holds the
-current document, a small range cache and current batch, not the whole corpus.
+current document, a small range cache, at most `context_length + 1` packed IDs,
+and the current batch, not the whole corpus.
 `max_read_bytes` is a fetched-byte budget **per source per epoch**, not a RAM
 allocation. Exceeding either limit fails explicitly.
 
@@ -194,12 +213,19 @@ totals. It does not save document token arrays or mix held-out validation into
 training. The length histogram has explicit upper bounds in
 `profiling_config.json`; its final bucket contains lengths above the last bound.
 
-Padding statistics model the current document-bounded loader, not hypothetical
-cross-document packing: a document with `N` tokens has `max(N - 1, 0)` valid
-next-token pairs. Each window reserves `context_length` slots. Reports record
-valid pairs, allocated slots, padded slots, full/tail windows and padding fraction.
-Token count includes the original document's first token; valid target count
-does not.
+Report format version 2 distinguishes raw corpus IDs (`tokens`) from inserted
+EOS IDs (`inserted_eos_tokens`) and their sum (`stream_tokens`). In packed mode,
+the complete split has `stream_tokens - 1` adjacent next-token targets.
+The split layout is calculated after combining its sources, not by summing
+standalone source-window counts; otherwise extra source-tail padding would be
+incorrectly counted. Per-source layouts explicitly describe that source alone.
+
+Reports retain `document_bounded_baseline` for comparison with the old policy:
+each original document of `N` tokens has `max(N - 1, 0)` within-document targets.
+Both policies report windows, full/tail windows, valid targets, allocated slots
+and padding. Packed targets include EOS prediction and EOS-to-next-document
+transitions. Raw source token counts and document-length histograms do not
+include inserted EOS.
 
 After the full profile, the command benchmarks at most `benchmark_batches`
 through the real PyTorch loader for each split. The benchmark includes initial
@@ -231,7 +257,7 @@ does not enforce an Azure monetary cap or stop/delete VMs. Shutting down an OS
 alone does not stop VM allocation charges, and deallocated disks/public IPs can
 still incur charges until deleted.
 
-### Completed Azure CPU run: 2026-12-23
+### Original document-bounded Azure CPU run: 2026-12-23
 
 Code revision: `7ea92929a2c4b17fb32b20b4a57f1770ecde5de9`.
 Reports are local, ignored outputs at
@@ -250,7 +276,7 @@ All four configured source revisions were read to EOF with checkpoint document
 counts and valid token IDs checked: **724,814 documents / 721,221,374 IDs**.
 This is structural validation, not a full text-decode or content-quality audit.
 
-The current 10,240-token, document-bounded padding policy would allocate
+The original 10,240-token, document-bounded padding policy would allocate
 7,403,089,920 training positions for 713,168,816 valid next-token targets:
 **90.3666% of positions are padding**. Mean training-document length is about
 995 tokens. This finding does not silently change the loader's packing,
@@ -273,3 +299,35 @@ its container-scoped blob-reader role removed; cleanup was independently
 verified at **2026-12-23 21:59:02 UTC**, before the approved deadline. Existing
 datasets were unchanged. Final Azure billing can lag cleanup; the execution
 report records the public compute price reference, not a final invoice.
+
+### EOS-packed rerun on local CPU: 2026-12-23
+
+Reports are at
+`training_data_loader\results\packed-corpus-profile-20261223-224621\report.json`.
+`comparison.json` beside it checks the raw counts and all four source snapshots
+against the original run. Source revisions, raw token counts, document counts
+and document-length histograms are unchanged. No Azure data was rewritten and
+no VM was created for this rerun.
+
+| Split | Original windows | Packed windows | Original padding | Packed padding |
+| --- | ---: | ---: | ---: | ---: |
+| train | 722,958 | 69,786 | 90.3666% | 0.000685% |
+| validation | 7,410 | 718 | 90.3428% | 0.134366% |
+
+The training virtual stream contains 714,603,746 IDs including 717,465 added
+EOS IDs, yielding 714,603,745 next-token targets and 4,895 padded tail positions.
+Validation contains 7,342,442 stream IDs including 7,349 EOS IDs, yielding
+7,342,441 targets and 9,879 padded tail positions. Raw corpus counts remain
+713,886,281 training IDs and 7,335,093 validation IDs.
+
+The command read all sources to EOF, derived complete split layouts from their
+counts, and ran 64 real packed batches per split. All 5,242,880 target positions
+in each bounded prefix benchmark were valid, with zero padding in those
+prefixes. Entire packed corpora were not materialized or saved.
+
+This run took 508.20 seconds on the local Windows CPU, not the earlier Azure VM.
+The loader measured approximately 1,019,977 valid targets/second for the training
+prefix and 933,317 for validation. Different machines/network paths and prefix
+content make these unsuitable for a direct speedup claim against the earlier
+VM run. The reduction in allocated positions is a layout result, not a measured
+GPU-training speedup.

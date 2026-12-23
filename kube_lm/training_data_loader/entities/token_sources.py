@@ -25,3 +25,4 @@ class TokenizerIdentity:
     encoding_name: str
     tiktoken_version: str
     valid_token_ids: frozenset[int]
+    eos_token_id: int | None = None

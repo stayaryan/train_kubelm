@@ -41,6 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         parser.exit(1, f"Cannot initialize profiling run: {error}\n")
     report = {
+        "report_format_version": 2,
         "status": "in_progress", "started_at": datetime.now(timezone.utc).isoformat(),
         "loader_config": asdict(config), "profiling_config": asdict(profiling_config),
         "runtime": {
@@ -51,9 +52,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sources": [], "benchmarks": [],
     }
     try:
-        tokenizer = load_tokenizer_identity(config.encoding_name)
+        tokenizer = load_tokenizer_identity(
+            config.encoding_name, config.eos_token if config.sequence_mode == "packed" else None,
+        )
         report["tokenizer"] = {
             "encoding": tokenizer.encoding_name, "tiktoken_version": tokenizer.tiktoken_version,
+            "eos_token_id": tokenizer.eos_token_id,
         }
         credentials = (
             ManagedIdentityCredential() if args.auth == "managed-identity"

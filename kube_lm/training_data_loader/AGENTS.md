@@ -21,10 +21,16 @@
   gradients to achieve effective batch size 8.
 - Create shifted input/target pairs in the loader. Never shift again in the
   model or loss code. Return CPU `torch.int64` tensors.
-- Initial implementation defaults: sequential document-bounded windows,
-  right padding with token ID 0, target padding with loss ignore index -100,
-  no added EOS, no cross-document packing, no shuffle, no dropped final batch.
-  These are explicit implementation defaults, not finalized training policy.
+- Default to EOS-separated packing within each split, including across source
+  files. Resolve the configured EOS from the existing encoding; do not rewrite
+  Azure arrays or re-tokenize text. Keep a context-sized buffer, not a giant
+  corpus array. Preserve every adjacent pair with a one-token window overlap.
+- Packed mode uses ordinary causal attention across document boundaries;
+  EOS is not an attention-isolation mask. Never share a packing buffer between
+  train and validation. Only the final tail of each split is padded/masked.
+- Keep `document` mode for the original document-bounded baseline. Padding IDs,
+  loss ignore index and EOS name remain configuration values. Preserve
+  sequential source/document order and the final batch; no shuffle is added.
 - Keep train and validation separate. Azure reads must verify the completed BPE
   checkpoint, no pending append, source/split/tokenizer identity and output
   size, and pin byte-range reads to the inspected ETag.
@@ -38,6 +44,9 @@
   source revision provenance, and report training and validation separately.
   Label bounded loader-prefix benchmarks as such, not as full-epoch or GPU
   throughput. Never publish partial counts as a successful complete profile.
+- Profiling must distinguish raw token IDs from added EOS and recompute packed
+  windows at whole-split scope. Retain the document-bounded baseline and label
+  standalone per-source padding so consumers do not sum it as split padding.
 - A profiling deadline in Python is not a cloud spending control. Any authorized
   VM run also needs an external timeout, automatic deallocation and deletion
   of its temporary chargeable resources; preserve existing datasets/resources.

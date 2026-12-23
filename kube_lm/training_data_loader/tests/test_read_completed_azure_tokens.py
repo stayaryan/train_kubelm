@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 from types import SimpleNamespace
+from time import perf_counter
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -17,6 +18,8 @@ from training_data_loader.repositories.azure_token_document_repository import (
     AzureTokenDocumentRepository,
 )
 from training_data_loader.repositories.read_loader_config import read_loader_config
+from training_data_loader.repositories.read_profiling_config import read_profiling_config
+from training_data_loader.services.benchmark_training_batches import benchmark_training_batches
 
 
 MODULE = "training_data_loader.repositories.azure_token_document_repository"
@@ -153,6 +156,20 @@ class CompletedAzureTokenReadingTests(unittest.TestCase):
             with self.assertRaisesRegex(InspectionError, "changed between reads"):
                 list(repository.read_documents(self.tokenizer))
             client.download_blob.assert_not_called()
+
+    def test_packed_prefix_benchmark_closes_azure_reader_before_source_eof(self):
+        client = self.client()
+        config = replace(self.config, context_length=3, batch_size=1)
+        identity = replace(self.tokenizer, eos_token_id=9)
+        profiling = replace(read_profiling_config(), benchmark_batches=1)
+        with patch(f"{MODULE}.BlobClient", return_value=client):
+            repository = AzureTokenDocumentRepository(self.source, config, credential=MagicMock())
+            result = benchmark_training_batches(
+                [repository], "train", identity, config, profiling,
+                deadline=perf_counter() + 30,
+            )
+        self.assertEqual(result["valid_next_token_pairs"], 3)
+        client.__exit__.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -87,7 +87,10 @@ class TokenDocumentReadingTests(unittest.TestCase):
                 return_value="fixture-version",
             ),
         ):
-            identity = load_tokenizer_identity("fixture")
+            identity = load_tokenizer_identity("fixture", "<end>")
+            self.assertEqual(identity.eos_token_id, 9)
+            with self.assertRaisesRegex(ValueError, "existing special token"):
+                load_tokenizer_identity("fixture", "<missing>")
         self.assertEqual(identity.valid_token_ids, frozenset({0, 2, 9}))
 
     def test_configuration_rejects_bad_types_and_unknown_settings(self):

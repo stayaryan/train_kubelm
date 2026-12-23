@@ -155,6 +155,11 @@ authentication, file contents, or task completion.
   shifted next-token targets and CPU batches for the training program; the
   model/loss code must not shift those targets again. Binary conversion is
   optional, not a prerequisite.
+- Pack existing token arrays with the encoding's existing EOS token at load
+  time, separately for train and validation, without rewriting stored data.
+  Standard causal attention may cross document boundaries within a packed
+  sequence. Only each split's final tail needs padding. Preserve an explicit
+  document-bounded mode for comparison with the original implementation.
 - Keep tunable values in configuration rather than embedding them in logic.
   The selected context length is 10,240 tokens. Batch size is configurable;
   the initial configured batch size is 8. GPU memory may require smaller
