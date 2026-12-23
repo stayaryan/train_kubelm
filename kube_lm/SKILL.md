@@ -96,11 +96,11 @@ together. Do not leave competing old/new entry points.
 
 ## Execution and authorization
 
-- Use the existing `KubeLM data development` child session for implementation
-  and development edits. Keep the parent chat for discussion and coordination;
-  route authorized development work to this child instead of editing in the
-  parent. This routing does not authorize changes on its own or require a new
-  session, worktree, or branch.
+- Use the existing `KubeLM data development` child session for data-engineering
+  implementation and the dedicated data-loader child for
+  `training_data_loader` implementation. Keep the parent chat for discussion
+  and coordination. This routing does not authorize changes on its own or
+  require a new session, worktree, or branch.
 - Use Python for this data-engineering work. Use the existing Python
   installation; do not create a virtual environment unless the user asks.
 - Keep dependencies in `requirements.txt`; do not provision Azure compute
@@ -146,3 +146,20 @@ corpus-wide deduplication, or benchmark-overlap validation has been settled.
 Consult source code, task README, and saved manifests for current execution
 details. `PROGRESS.md` is a dated historical handoff, not proof of present
 authentication, file contents, or task completion.
+
+## Training-data loader
+
+- Keep loader code under `training_data_loader`, with a maintained `README.md`
+  and `AGENTS.md`. Separate entities, repositories, services and handlers;
+  keep storage access out of sequence/batch preparation.
+- Use PyTorch and the existing Azure token-ID JSONL outputs. The loader creates
+  shifted next-token targets and CPU batches for the training program; the
+  model/loss code must not shift those targets again. Binary conversion is
+  optional, not a prerequisite.
+- Keep tunable values in configuration rather than embedding them in logic.
+  The selected context length is 10,240 tokens. Batch size is configurable;
+  the initial configured batch size is 8. GPU memory may require smaller
+  microbatches with gradient accumulation in the trainer.
+- Keep credentials secret and out of source, configuration and reports.
+  Use runtime Microsoft Entra credentials, such as existing scoped CLI
+  authentication or a managed identity on an Azure VM.

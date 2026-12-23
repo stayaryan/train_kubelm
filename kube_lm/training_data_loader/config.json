@@ -1,0 +1,21 @@
+{
+  "context_length": 10240,
+  "batch_size": 8,
+  "encoding_name": "o200k_base",
+  "pad_token_id": 0,
+  "ignore_index": -100,
+  "max_line_bytes": 4194304,
+  "max_read_bytes": 8589934592,
+  "pin_memory": false,
+  "account_url": "https://kubelmstorage01.blob.core.windows.net",
+  "container": "pretraining-data",
+  "subscription": "ec8a2dff-38fa-458f-8eee-b24241cba6e2",
+  "train_blobs": [
+    "processed-fineweb-train-token-ids.jsonl",
+    "processed-kubernetes-train-token-ids.jsonl"
+  ],
+  "validation_blobs": [
+    "processed-fineweb-validation-token-ids.jsonl",
+    "processed-kubernetes-validation-token-ids.jsonl"
+  ]
+}
