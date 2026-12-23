@@ -178,9 +178,9 @@ authentication locally. No credentials are persisted by this loader.
 
 No Azure read, VM deployment, corpus download or training run is performed by
 installing/importing the package. Explicitly iterating an Azure-backed loader
-does make authenticated storage reads. Live Azure/VM interoperability remains
-to be checked after authorization and available compute; synthetic tests do
-not establish GPU capacity, training throughput or corpus quality.
+does make authenticated storage reads. The completed CPU profiling run below verified
+managed-identity Blob access and CPU batching on an Azure VM. This does not
+establish GPU capacity, model-training throughput or corpus content quality.
 
 Keep generated review files/reports under `training_data_loader\results\`.
 Do not commit data, caches or secrets. Maintain this README and `AGENTS.md`
@@ -230,3 +230,46 @@ an external process timeout and VM deallocation/cleanup safeguards. The profiler
 does not enforce an Azure monetary cap or stop/delete VMs. Shutting down an OS
 alone does not stop VM allocation charges, and deallocated disks/public IPs can
 still incur charges until deleted.
+
+### Completed Azure CPU run: 2026-12-23
+
+Code revision: `7ea92929a2c4b17fb32b20b4a57f1770ecde5de9`.
+Reports are local, ignored outputs at
+`training_data_loader\results\corpus-profile-20261223-2138\report.json`;
+per-source reports and `execution.json` are beside it.
+
+| Source | Split | Documents | Token IDs |
+| --- | --- | ---: | ---: |
+| FineWeb | train | 716,730 | 713,664,865 |
+| Kubernetes | train | 735 | 221,416 |
+| FineWeb | validation | 7,342 | 7,332,708 |
+| Kubernetes | validation | 7 | 2,385 |
+
+Training contains **713,886,281 token IDs**; validation contains **7,335,093**.
+All four configured source revisions were read to EOF with checkpoint document
+counts and valid token IDs checked: **724,814 documents / 721,221,374 IDs**.
+This is structural validation, not a full text-decode or content-quality audit.
+
+The current 10,240-token, document-bounded padding policy would allocate
+7,403,089,920 training positions for 713,168,816 valid next-token targets:
+**90.3666% of positions are padding**. Mean training-document length is about
+995 tokens. This finding does not silently change the loader's packing,
+boundary or EOS policies.
+
+The profiling command took **283.85 seconds**, excluding VM provisioning and
+dependency installation, on a four-vCPU `Standard_D4s_v5` in West US 2.
+Runtime details are recorded in the report (Linux, Python 3.12.3, CPU PyTorch).
+Each CPU loader benchmark read 64 batches / 512 sequences from the sequential
+FineWeb prefix, not a representative sample of both source corpora:
+
+| Split | Valid next-token targets/second | Sequences/second | First batch |
+| --- | ---: | ---: | ---: |
+| train | 388,948 | 425.74 | 0.101 seconds |
+| validation | 588,465 | 537.61 | 0.078 seconds |
+
+These are Blob-backed CPU loading measurements, not neural-network throughput.
+The temporary VM, disks, networking and shutdown schedule were deleted, and
+its container-scoped blob-reader role removed; cleanup was independently
+verified at **2026-12-23 21:59:02 UTC**, before the approved deadline. Existing
+datasets were unchanged. Final Azure billing can lag cleanup; the execution
+report records the public compute price reference, not a final invoice.
