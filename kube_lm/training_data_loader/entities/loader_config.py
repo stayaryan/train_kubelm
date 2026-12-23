@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from urllib.parse import urlparse
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -9,6 +10,8 @@ class LoaderConfig:
     context_length: int
     batch_size: int
     encoding_name: str
+    sequence_mode: Literal["packed", "document"]
+    eos_token: str
     pad_token_id: int
     ignore_index: int
     max_line_bytes: int
@@ -31,7 +34,9 @@ class LoaderConfig:
             raise ValueError("ignore_index must be negative and outside the token vocabulary")
         if type(self.pin_memory) is not bool:
             raise ValueError("pin_memory must be a boolean")
-        for name in ("encoding_name", "account_url", "container", "subscription"):
+        if self.sequence_mode not in ("packed", "document"):
+            raise ValueError("sequence_mode must be packed or document")
+        for name in ("encoding_name", "eos_token", "account_url", "container", "subscription"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"{name} must be a nonempty string")
         url = urlparse(self.account_url)

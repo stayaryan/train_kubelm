@@ -1,4 +1,4 @@
-"""Count tokens and document-bounded padding exactly, one document at a time."""
+"""Count raw tokens and selected-policy padding without retaining documents."""
 
 from bisect import bisect_left
 from collections.abc import Callable, Sequence
@@ -59,7 +59,16 @@ def profile_token_documents(
     report["status"] = "complete"
     report["elapsed_seconds"] = perf_counter() - started
     report["length_bucket_upper_bounds"] = list(bounds)
-    report.update(padding_metrics(stats.windows, stats.next_token_pairs, loader_config.context_length))
+    baseline = {
+        key: report[key] for key in (
+            "next_token_pairs", "windows", "full_windows", "partial_windows",
+            "documents_without_pairs",
+        )
+    }
+    baseline.update(padding_metrics(stats.windows, stats.next_token_pairs, loader_config.context_length))
+    report["document_bounded_baseline"] = baseline
+    report.update(sequence_layout(stats.tokens, stats.documents, baseline, loader_config))
+    report["sequence_scope"] = "single_source"
     report["mean_document_tokens"] = stats.tokens / stats.documents if stats.documents else None
     return report
 
@@ -74,20 +83,45 @@ def padding_metrics(windows: int, pairs: int, context_length: int) -> dict:
     }
 
 
+def sequence_layout(tokens: int, documents: int, baseline: dict, config: LoaderConfig) -> dict:
+    layout = dict(baseline)
+    eos_tokens = documents if config.sequence_mode == "packed" else 0
+    stream_tokens = tokens + eos_tokens
+    if config.sequence_mode == "packed":
+        pairs = max(stream_tokens - 1, 0)
+        full, tail = divmod(pairs, config.context_length)
+        layout.update(
+            next_token_pairs=pairs, windows=full + bool(tail),
+            full_windows=full, partial_windows=int(bool(tail)), documents_without_pairs=0,
+        )
+        layout.update(padding_metrics(layout["windows"], pairs, config.context_length))
+    layout.update(
+        sequence_mode=config.sequence_mode,
+        inserted_eos_tokens=eos_tokens,
+        stream_tokens=stream_tokens,
+        within_document_next_token_pairs=tokens - documents,
+    )
+    return layout
+
+
 def summarize_split_profiles(profiles: Sequence[dict], config: LoaderConfig) -> dict:
     result = {}
     for split in ("train", "validation"):
         matching = [profile for profile in profiles if profile["split"] == split]
         if not matching:
             continue
-        totals = {
-            key: sum(profile[key] for profile in matching)
+        totals = {key: sum(profile[key] for profile in matching) for key in ("documents", "tokens")}
+        baseline = {
+            key: sum(profile["document_bounded_baseline"][key] for profile in matching)
             for key in (
-                "documents", "tokens", "next_token_pairs", "windows", "full_windows",
+                "next_token_pairs", "windows", "full_windows",
                 "partial_windows", "documents_without_pairs",
             )
         }
-        totals.update(padding_metrics(totals["windows"], totals["next_token_pairs"], config.context_length))
+        baseline.update(padding_metrics(baseline["windows"], baseline["next_token_pairs"], config.context_length))
+        totals["document_bounded_baseline"] = baseline
+        totals.update(sequence_layout(totals["tokens"], totals["documents"], baseline, config))
+        totals["sequence_scope"] = "entire_split"
         totals["minimum_tokens"] = min(profile["minimum_tokens"] for profile in matching)
         totals["maximum_tokens"] = max(profile["maximum_tokens"] for profile in matching)
         totals["mean_document_tokens"] = totals["tokens"] / totals["documents"]

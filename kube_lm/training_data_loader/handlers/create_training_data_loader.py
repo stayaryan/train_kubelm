@@ -26,5 +26,7 @@ def create_training_data_loader(
     if any(source.split != split for source in sources):
         raise ValueError("Train and validation sources cannot be mixed")
     repositories = create_token_repositories(sources, config, credential=credential)
-    tokenizer = load_tokenizer_identity(config.encoding_name)
+    tokenizer = load_tokenizer_identity(
+        config.encoding_name, config.eos_token if config.sequence_mode == "packed" else None,
+    )
     return create_training_batches(repositories, split, tokenizer, config)

@@ -7,7 +7,7 @@ from training_data_loader.services.create_next_token_sequences import create_nex
 
 class NextTokenSequenceTests(unittest.TestCase):
     def setUp(self):
-        self.config = replace(read_loader_config(), context_length=3)
+        self.config = replace(read_loader_config(), context_length=3, sequence_mode="document")
 
     def test_every_pair_once_without_crossing_documents_or_wrapping(self):
         documents = [[1, 2, 3, 4, 5, 6, 7, 8], [20, 21]]

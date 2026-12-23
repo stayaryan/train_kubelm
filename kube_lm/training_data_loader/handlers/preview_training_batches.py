@@ -24,6 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sources.add_argument("--local", action="append", type=Path, help="Local token JSONL fixture")
     parser.add_argument("--context-length", type=int)
     parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--sequence-mode", choices=("packed", "document"))
     parser.add_argument("--batches", type=int, default=1)
     args = parser.parse_args(argv)
     if args.batches <= 0:
@@ -35,6 +36,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             overrides["context_length"] = args.context_length
         if args.batch_size is not None:
             overrides["batch_size"] = args.batch_size
+        if args.sequence_mode is not None:
+            overrides["sequence_mode"] = args.sequence_mode
         config = replace(config, **overrides)
         token_sources = (
             [AzureTokenSource(name, args.split) for name in args.blob]

@@ -15,7 +15,9 @@ from training_data_loader.repositories.read_loader_config import read_loader_con
 
 class TrainingBatchTests(unittest.TestCase):
     def setUp(self):
-        self.config = replace(read_loader_config(), context_length=3, batch_size=2)
+        self.config = replace(
+            read_loader_config(), context_length=3, batch_size=2, sequence_mode="document",
+        )
         self.tokenizer = TokenizerIdentity("fixture", "fixture-version", frozenset(range(32)))
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -58,7 +60,7 @@ class TrainingBatchTests(unittest.TestCase):
         self.assertGreater(torch.count_nonzero(logits.grad[targets != self.config.ignore_index]), 0)
 
     def test_configured_full_context_and_batch_size_propagate_to_tensors(self):
-        config = read_loader_config()
+        config = replace(read_loader_config(), sequence_mode="document")
         document = [index % 32 for index in range(config.context_length + 1)]
         self.path.write_text(
             (json.dumps(document) + "\n") * config.batch_size, encoding="utf-8",

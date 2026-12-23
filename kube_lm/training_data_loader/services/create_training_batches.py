@@ -1,6 +1,6 @@
 """Prepare CPU tensors from repository interfaces, without Azure dependencies."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 
 import torch
 from torch import Tensor
@@ -29,6 +29,11 @@ class NextTokenDataset(IterableDataset[TokenSequence]):
             raise ValueError("Train and validation sources cannot be mixed")
         if config.pad_token_id not in tokenizer.valid_token_ids:
             raise ValueError("Configured pad_token_id is not a valid tokenizer ID")
+        if config.sequence_mode == "packed" and (
+            tokenizer.eos_token_id is None or type(tokenizer.eos_token_id) is not int
+            or tokenizer.eos_token_id not in tokenizer.valid_token_ids
+        ):
+            raise ValueError("Packed sequences require a valid existing EOS token ID")
         self.repositories = tuple(repositories)
         self.tokenizer = tokenizer
         self.config = config
@@ -42,19 +47,28 @@ class NextTokenDataset(IterableDataset[TokenSequence]):
         ):
             raise RuntimeError("Distributed source sharding is not implemented")
         produced = False
+        documents = self._read_documents()
+        try:
+            for inputs, targets in create_next_token_sequences(
+                documents, self.config, eos_token_id=self.tokenizer.eos_token_id,
+            ):
+                produced = True
+                yield (
+                    torch.tensor(inputs, dtype=torch.int64),
+                    torch.tensor(targets, dtype=torch.int64),
+                )
+        finally:
+            documents.close()
+        if not produced:
+            raise ValueError("The token sources did not contain any next-token training pairs")
+
+    def _read_documents(self) -> Generator[list[int], None, None]:
         for repository in self.repositories:
             documents = repository.read_documents(self.tokenizer)
             try:
-                for sequence in create_next_token_sequences(documents, self.config):
-                    produced = True
-                    yield (
-                        torch.tensor(sequence[0], dtype=torch.int64),
-                        torch.tensor(sequence[1], dtype=torch.int64),
-                    )
+                yield from documents
             finally:
                 documents.close()
-        if not produced:
-            raise ValueError("The token sources did not contain any next-token training pairs")
 
 
 def collate_token_sequences(samples: list[TokenSequence]) -> tuple[Tensor, Tensor]:

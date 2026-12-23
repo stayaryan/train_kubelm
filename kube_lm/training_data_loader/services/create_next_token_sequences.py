@@ -1,6 +1,6 @@
-"""Construct document-bounded next-token pairs with right-padded tails."""
+"""Create fixed-size next-token pairs from packed or document-bounded streams."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 import warnings
 
 from ..entities.loader_config import LoaderConfig
@@ -8,7 +8,13 @@ from ..entities.loader_config import LoaderConfig
 
 def create_next_token_sequences(
     documents: Iterable[list[int]], config: LoaderConfig,
-) -> Iterator[tuple[list[int], list[int]]]:
+    *, eos_token_id: int | None = None,
+) -> Generator[tuple[list[int], list[int]], None, None]:
+    if config.sequence_mode == "packed":
+        if eos_token_id is None or type(eos_token_id) is not int or eos_token_id < 0:
+            raise ValueError("Packed sequences require a resolved EOS token ID")
+        yield from _pack_documents(documents, config, eos_token_id)
+        return
     for document_number, tokens in enumerate(documents, start=1):
         if len(tokens) < 2:
             warnings.warn(
@@ -18,11 +24,33 @@ def create_next_token_sequences(
             )
             continue
         for start in range(0, len(tokens) - 1, config.context_length):
-            pair_count = min(config.context_length, len(tokens) - start - 1)
-            padding_count = config.context_length - pair_count
-            inputs = tokens[start:start + pair_count] + [config.pad_token_id] * padding_count
-            targets = (
-                tokens[start + 1:start + pair_count + 1]
-                + [config.ignore_index] * padding_count
-            )
-            yield inputs, targets
+            yield _create_pair(tokens[start:start + config.context_length + 1], config)
+
+
+def _pack_documents(
+    documents: Iterable[list[int]], config: LoaderConfig, eos_token_id: int,
+) -> Generator[tuple[list[int], list[int]], None, None]:
+    buffer: list[int] = []
+    for tokens in documents:
+        if not tokens:
+            raise ValueError("Cannot pack an empty token document")
+        for segment in (tokens, (eos_token_id,)):
+            offset = 0
+            while offset < len(segment):
+                length = min(config.context_length + 1 - len(buffer), len(segment) - offset)
+                buffer.extend(segment[offset:offset + length])
+                offset += length
+                if len(buffer) == config.context_length + 1:
+                    yield _create_pair(buffer, config)
+                    # The last target becomes the next input; do not drop a transition.
+                    buffer = buffer[-1:]
+    if len(buffer) >= 2:
+        yield _create_pair(buffer, config)
+
+
+def _create_pair(tokens: list[int], config: LoaderConfig) -> tuple[list[int], list[int]]:
+    padding = config.context_length - len(tokens) + 1
+    return (
+        tokens[:-1] + [config.pad_token_id] * padding,
+        tokens[1:] + [config.ignore_index] * padding,
+    )
