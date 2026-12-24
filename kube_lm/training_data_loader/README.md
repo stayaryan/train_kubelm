@@ -1,8 +1,10 @@
 # KubeLM training data loader
 
-Reads the existing document token-ID JSONL files and yields `(inputs, targets)`
-as CPU PyTorch `int64` tensors. This code does not build/train a model, re-tokenize
-text, convert data to binary, deploy a service, or provision Azure resources.
+Prepares reusable sequence arrays from existing token-ID JSONL, then reads
+cached rows as `(inputs, targets)` CPU PyTorch `int64` tensors. The original
+streaming JSONL loader remains available for preparation/debugging.
+This code does not build/train a model, re-tokenize text, deploy a service or
+provision Azure resources.
 
 ## Layers and file purposes
 
@@ -21,7 +23,7 @@ text, convert data to binary, deploy a service, or provision Azure resources.
 | `repositories\read_profiling_config.py`, `repositories\write_profiling_report.py` | Read profiling settings and atomically save new reports |
 | `repositories\azure_token_document_repository.py` | Checks completed Azure checkpoints and reads ETag-pinned byte ranges |
 | `services\load_tokenizer_identity.py` | Obtains valid IDs from the existing tiktoken vocabulary, including ID gaps |
-| `services\create_next_token_sequences.py` | Creates document-bounded input/target windows and padded tails |
+| `services\create_next_token_sequences.py` | Streams packed/document-bounded windows and optional shifted/padded pairs |
 | `services\create_training_batches.py` | Uses the repository protocol to produce PyTorch batches |
 | `services\profile_token_documents.py` | Exact token/length/window/padding statistics and per-split totals |
 | `services\benchmark_training_batches.py` | Measures a bounded prefix through the real PyTorch loader |
@@ -84,9 +86,10 @@ In document mode, it has no pair and emits an explicit warning.
 Empty or malformed arrays, booleans, floats, negative IDs and IDs absent from
 the vocabulary fail rather than being silently skipped.
 
-Source/document order remains sequential, without shuffle or dropped tail
-windows. An epoch rereads sources from their beginning and creates a fresh
-packing buffer. Training-checkpoint/data-cursor resume and distributed
+The JSONL preparation/streaming path keeps source/document order sequential,
+without dropped tail windows. Prepared training later shuffles row indices,
+as described below. A streaming epoch rereads sources from their beginning and
+creates a fresh packing buffer. Training-checkpoint/data-cursor resume and distributed
 or multiworker sharding are not implemented. Workers/distributed training are
 rejected rather than silently duplicating the dataset.
 
@@ -204,6 +207,194 @@ establish GPU capacity, model-training throughput or corpus content quality.
 Keep generated review files/reports under `training_data_loader\results\`.
 Do not commit data, caches or secrets. Maintain this README and `AGENTS.md`
 as code and decisions change.
+
+## Prepared sequence files: recommended repeated-training path
+
+Preparation performs JSON parsing, source validation, EOS insertion and packing
+once. Training reads fixed-width cached rows instead of repeating that work.
+
+| File | Responsibility |
+| --- | --- |
+| `prepared_data_config.json` | Artifact prefix, shuffle policy/seed, transfer sizes and progress interval |
+| `entities\prepared_data_config.py` | Validates preparation/runtime settings |
+| `entities\prepared_sequences.py` | Versioned manifest, split-file metadata and publication receipts |
+| `repositories\read_prepared_data_config.py` | Reads preparation/runtime configuration |
+| `repositories\calculate_file_sha256.py` | Bounded-memory integrity checks |
+| `repositories\read_and_write_prepared_manifest.py` | Validates manifests and writes them atomically |
+| `repositories\write_prepared_sequence_array.py` | Streams fixed-width NumPy rows without a corpus-sized array |
+| `repositories\prepared_sequence_repository.py` | Random-access row-storage contract |
+| `repositories\mapped_prepared_sequence_repository.py` | Verifies cached file/header/checksum and memory-maps rows |
+| `repositories\prepared_artifact_store.py` | Separate publication/download storage contracts |
+| `repositories\azure_prepared_artifact_repository.py` | No-overwrite Azure publication and revision-pinned cache downloads |
+| `services\prepare_token_sequence_arrays.py` | Checks the completed profile/source revisions and prepares both splits |
+| `services\create_prepared_training_batches.py` | Shifted views, safe tail masking and seeded index sampling |
+| `services\publish_prepared_sequences.py` | Publishes split files before the completion manifest |
+| `services\cache_prepared_sequences.py` | Verifies/downloads published files before writing a local cache manifest |
+| `services\validate_prepared_loader_config.py` | Shared context/tokenizer compatibility gate before transfer or use |
+| `handlers\prepare_training_sequences.py` | Local sample/full preparation command; never uploads implicitly |
+| `handlers\publish_prepared_sequences.py` | Explicit opt-in Azure publication command |
+| `handlers\download_prepared_sequences.py` | One-time-per-runtime cache command |
+| `handlers\open_prepared_data_loader.py` | Context-managed prepared-data loader for the trainer |
+
+### On-disk format
+
+The selected format is NumPy `.npy` version 2.0, C-order, little-endian uint32
+(`"<u4"`), with shape `[sequence_count, context_length + 1]`.
+For the current context length each stored row has **10,241 IDs**:
+
+```text
+stored row:    [10, 20, 30, 40]
+input view:    [10, 20, 30]
+target view:   [20, 30, 40]
+```
+
+The example uses a three-token context. One extra stored ID supplies the final
+next-token target. Adjacent prepared rows retain the one-token overlap needed
+to preserve all transitions. Separate target files are not stored. uint16 is
+unsafe for `o200k_base`; runtime model inputs/targets are still int64, not uint32.
+
+Only the final stored sequence in each split can be short. Its valid-target
+count is in the manifest; the rest of the physical row is zero/pad-filled.
+Because training indices are shuffled, that sequence can appear in **any
+training batch**. Masking follows its index, not its position in a batch.
+The loader clones tail views before masking so -100 targets cannot corrupt
+overlapping input storage.
+Padding is positional: token ID 0 remains a valid ordinary token elsewhere.
+Do not ignore every target whose value is 0 or freeze embedding row 0 as though
+it were a dedicated PAD token.
+
+The manifest records raw counts, sequence counts, context, dtype/endianness,
+EOS/tokenizer/version, source snapshots, file sizes, SHA-256 checksums and final
+valid-target lengths. Cloud publication additionally records output ETags.
+Changing context or tokenizer/EOS policy requires new prepared data; changing
+batch size or shuffle seed does not.
+
+### Prepare and publish
+
+From `kube_lm`, choose a **new output directory**. Preparation requires the
+complete packed-profile report and refuses changed source revisions/counts:
+
+```powershell
+python -m training_data_loader.handlers.prepare_training_sequences --profile-report .\training_data_loader\results\packed-corpus-profile-20261223-224621\report.json --output-dir .\training_data_loader\results\prepared-sample-run-01 --sample-sequences 2
+python -m training_data_loader.handlers.prepare_training_sequences --profile-report .\training_data_loader\results\packed-corpus-profile-20261223-224621\report.json --output-dir .\training_data_loader\results\prepared-full-run-01
+```
+
+Samples have `-sample` filenames and `status: sample`; they cannot be published
+as complete datasets or used by the full-data loader without explicit
+`allow_sample=True`. A sample does not claim complete source-count verification.
+Complete arrays are staged with `.partial` suffixes and receive a completion
+manifest only after both splits pass preparation checks.
+
+After separate authorization to write the new root-level blobs:
+
+```powershell
+python -m training_data_loader.handlers.publish_prepared_sequences --manifest .\training_data_loader\results\prepared-full-run-01\processed-pretraining-sequences-10240-manifest.json --write-azure
+```
+
+The new blob names are:
+
+```text
+processed-pretraining-train-sequences-10240.npy
+processed-pretraining-validation-sequences-10240.npy
+processed-pretraining-sequences-10240-manifest.json
+```
+
+Publication refuses existing destinations, never replaces token JSONL, and
+writes the manifest last. Files alone are not a completed publication. If an
+upload is interrupted or unconfirmed, inspect the destinations before retrying;
+do not delete or overwrite them automatically. `publication.json` beside the
+local staging manifest records the verified cloud receipts.
+
+### Cache once and use batches
+
+Download and verify the arrays once per machine/runtime, not for each batch:
+
+```powershell
+python -m training_data_loader.handlers.download_prepared_sequences --manifest-blob processed-pretraining-sequences-10240-manifest.json --output-dir .\training_data_loader\results\prepared-cache-run-01
+```
+
+The cache downloader requires a completed cloud manifest, pins reads to its
+ETag receipts, and verifies actual downloaded sizes/checksums. It writes the
+local cache manifest only after both data files are verified. No pickle loading
+is allowed. CLI commands reuse scoped Azure CLI authentication; underlying
+storage functions accept an explicitly constructed authenticated container
+client for other environments. No credentials are stored in the artifacts.
+
+Use the prepared loader inside the future training program:
+
+```python
+from pathlib import Path
+
+from training_data_loader.handlers.open_prepared_data_loader import open_prepared_data_loader
+from training_data_loader.repositories.read_loader_config import read_loader_config
+from training_data_loader.repositories.read_prepared_data_config import read_prepared_data_config
+
+config = read_loader_config()
+prepared_config = read_prepared_data_config()
+manifest = Path(
+    r"training_data_loader\results\prepared-cache-run-01"
+    r"\processed-pretraining-sequences-10240-manifest.json"
+)
+
+with open_prepared_data_loader(
+    manifest, split="train", config=config, prepared_config=prepared_config,
+) as train_loader:
+    for inputs, targets in train_loader:
+        # The trainer transfers these int64 tensors to its device; do not shift again.
+        pass
+```
+
+Training shuffles **indices without replacement** each epoch, then batches them.
+The initial shuffle seed is 42 in `prepared_data_config.json`; reopening with the
+same seed reproduces the first epoch's order. Validation always stays sequential.
+The final smaller batch is preserved. No full dataset shuffle/copy is performed.
+
+Rows are read through a read-only memory map. One CPU int64 conversion is still
+needed before creating offset views; batching and GPU transfer also require
+memory operations. Only the short tail needs masking. Keeping the loader open
+across epochs avoids repeated file hashing/mapping; the context manager releases
+the mapping afterward. Checkpointing sampler/data-cursor state for exact
+mid-epoch resume remains future trainer work.
+
+Colab can cache these files to its temporary disk and use this same Python
+loader. Azure VM managed identity does not apply to Colab: its notebook must
+explicitly authenticate to Azure. Colab notebook/authentication/checkpoint
+integration is separate work. Cache files may need downloading again after a
+runtime is discarded; Azure storage/transfer charges can apply.
+
+### Completed prepared-data publication: 2026-12-24
+
+The following private blobs were published at the root of `pretraining-data`:
+
+| Blob | Shape | Bytes |
+| --- | --- | ---: |
+| `processed-pretraining-train-sequences-10240.npy` | 69,786 x 10,241 uint32 IDs | 2,858,713,832 |
+| `processed-pretraining-validation-sequences-10240.npy` | 718 x 10,241 uint32 IDs | 29,412,280 |
+| `processed-pretraining-sequences-10240-manifest.json` | Completed manifest and output ETags | Metadata only |
+
+The arrays total **2,888,126,112 bytes**, excluding the small manifest.
+Each runtime input/target sequence is still **10,240 tokens**, not 10,241.
+The final training row has 5,345 valid targets; the final validation row has
+361. Training batches shuffle all 69,786 indices without replacement; validation
+reads its 718 rows in order. With the current batch size, final batches contain
+2 training rows and 6 validation rows.
+
+Local staging and verification reports are at
+`training_data_loader\results\prepared-sequences-full-20261224`.
+`verification.json` records checks of every stored ID, row-to-row overlap,
+exact EOS counts and real prepared-loader sampling/tail behavior.
+`publication.json` contains the completed cloud manifest and receipts.
+`cloud-verification.json` records matching cloud sizes/checksum metadata/ETags,
+unchanged original source blobs, and a full validation-file download whose
+actual checksum and batch output were verified. The uploaded training file
+was not downloaded again in full.
+
+The earlier small real-data sample is retained separately at
+`training_data_loader\results\prepared-sequences-sample-20261224`, and the
+validation download at
+`training_data_loader\results\prepared-cloud-validation-check-20261224`.
+All generated data and reports remain ignored by Git. No Azure VM was created
+for preparation or publication.
 
 ## Profile token counts, document lengths and loader throughput
 

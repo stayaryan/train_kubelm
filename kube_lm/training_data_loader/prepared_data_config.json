@@ -1,0 +1,8 @@
+{
+  "artifact_prefix": "processed-pretraining",
+  "train_shuffle": true,
+  "shuffle_seed": 42,
+  "transfer_chunk_bytes": 4194304,
+  "manifest_max_bytes": 1048576,
+  "progress_every_sequences": 2000
+}
