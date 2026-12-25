@@ -10,6 +10,18 @@ def create_next_token_sequences(
     documents: Iterable[list[int]], config: LoaderConfig,
     *, eos_token_id: int | None = None,
 ) -> Generator[tuple[list[int], list[int]], None, None]:
+    windows = create_token_windows(documents, config, eos_token_id=eos_token_id)
+    try:
+        for window in windows:
+            yield _create_pair(window, config)
+    finally:
+        windows.close()
+
+
+def create_token_windows(
+    documents: Iterable[list[int]], config: LoaderConfig,
+    *, eos_token_id: int | None = None,
+) -> Generator[list[int], None, None]:
     if config.sequence_mode == "packed":
         if eos_token_id is None or type(eos_token_id) is not int or eos_token_id < 0:
             raise ValueError("Packed sequences require a resolved EOS token ID")
@@ -24,12 +36,12 @@ def create_next_token_sequences(
             )
             continue
         for start in range(0, len(tokens) - 1, config.context_length):
-            yield _create_pair(tokens[start:start + config.context_length + 1], config)
+            yield tokens[start:start + config.context_length + 1]
 
 
 def _pack_documents(
     documents: Iterable[list[int]], config: LoaderConfig, eos_token_id: int,
-) -> Generator[tuple[list[int], list[int]], None, None]:
+) -> Generator[list[int], None, None]:
     buffer: list[int] = []
     for tokens in documents:
         if not tokens:
@@ -41,11 +53,11 @@ def _pack_documents(
                 buffer.extend(segment[offset:offset + length])
                 offset += length
                 if len(buffer) == config.context_length + 1:
-                    yield _create_pair(buffer, config)
+                    yield buffer
                     # The last target becomes the next input; do not drop a transition.
                     buffer = buffer[-1:]
     if len(buffer) >= 2:
-        yield _create_pair(buffer, config)
+        yield buffer
 
 
 def _create_pair(tokens: list[int], config: LoaderConfig) -> tuple[list[int], list[int]]:

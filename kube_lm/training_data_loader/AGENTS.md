@@ -15,7 +15,9 @@
 - Never put passwords, keys, SAS URLs, access tokens or connection strings in
   source, configuration, examples or reports. Use runtime Entra credentials.
 - Use the existing token-ID JSONL arrays, not raw text or a new tokenizer.
-  Current inputs were encoded with `o200k_base`. Binary conversion is not needed.
+  Current inputs were encoded with `o200k_base`. The prepared-data training path
+  now stores reusable NumPy arrays; retain JSONL streaming for preparation and
+  debugging, without re-tokenizing or changing the existing Azure sources.
 - Use PyTorch. The agreed context length is 10,240 tokens. The initial loader
   batch size is 8; a trainer may request smaller microbatches and accumulate
   gradients to achieve effective batch size 8.
@@ -30,7 +32,21 @@
   train and validation. Only the final tail of each split is padded/masked.
 - Keep `document` mode for the original document-bounded baseline. Padding IDs,
   loss ignore index and EOS name remain configuration values. Preserve
-  sequential source/document order and the final batch; no shuffle is added.
+  sequential source/document order during packing and preserve the final batch.
+- Prepared files use NumPy v2 C-order little-endian uint32 rows of
+  `context_length + 1` IDs. Inputs/targets are offset int64 views at runtime;
+  never store duplicate target files or cast vocabulary IDs to uint16.
+- Train on cached prepared files using seeded row-index shuffling without
+  replacement per epoch. Validation remains sequential. Keep shuffle settings
+  in `prepared_data_config.json`, not in model or sampler logic.
+- The final stored row's mask must follow its index after shuffling. Clone
+  overlapping input/target views before changing padding/mask values.
+- A complete prepared manifest records source revisions, tokenizer/EOS,
+  endianness, dimensions, final-tail length, sizes and checksums. Samples must
+  be named as samples and cannot be published as complete datasets.
+- Publish new root-level processed- artifacts without overwriting existing
+  destinations. Upload data first and the completion manifest last. Cache
+  downloads must verify the manifest, pinned ETags and actual file hashes.
 - Keep train and validation separate. Azure reads must verify the completed BPE
   checkpoint, no pending append, source/split/tokenizer identity and output
   size, and pin byte-range reads to the inspected ETag.

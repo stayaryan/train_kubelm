@@ -157,10 +157,15 @@ authentication, file contents, or task completion.
   model/loss code must not shift those targets again. Binary conversion is
   optional, not a prerequisite.
 - Pack existing token arrays with the encoding's existing EOS token at load
-  time, separately for train and validation, without rewriting stored data.
+  or preparation time, separately for train and validation, without rewriting
+  the original stored token JSONL.
   Standard causal attention may cross document boundaries within a packed
   sequence. Only each split's final tail needs padding. Preserve an explicit
   document-bounded mode for comparison with the original implementation.
+- For repeated training, prepare NumPy uint32 sequence files once and cache
+  them near the trainer. Store one extra token per row for runtime input/target
+  offsets instead of separate target files. Shuffle training row indices
+  without replacement per epoch; keep validation sequential.
 - Keep tunable values in configuration rather than embedding them in logic.
   The selected context length is 10,240 tokens. Batch size is configurable;
   the initial configured batch size is 8. GPU memory may require smaller
